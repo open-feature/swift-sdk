@@ -160,6 +160,37 @@ public class OpenFeatureAPI {
         }
     }
 
+    /// Updates one attribute in the current evaluation context without replacing the others.
+    public func updateEvaluationContext(key: String, value: Value) {
+        mergeEvaluationContext([key: value])
+    }
+
+    /// Updates one attribute and waits for the provider's context reconciliation to complete.
+    public func updateEvaluationContextAndWait(key: String, value: Value) async {
+        await updateContext(mutation: .merge([key: value])).value
+    }
+
+    /// Shallow-merges attributes into the current evaluation context.
+    /// Existing values for keys in `attributes` are replaced; all other keys and the targeting key are preserved.
+    public func mergeEvaluationContext(_ attributes: [String: Value]) {
+        _ = updateContext(mutation: .merge(attributes))
+    }
+
+    /// Shallow-merges attributes and waits for the provider's context reconciliation to complete.
+    public func mergeEvaluationContextAndWait(_ attributes: [String: Value]) async {
+        await updateContext(mutation: .merge(attributes)).value
+    }
+
+    /// Removes one attribute from the current evaluation context.
+    public func removeEvaluationContextAttribute(key: String) {
+        _ = updateContext(mutation: .remove(key))
+    }
+
+    /// Removes one attribute and waits for the provider's context reconciliation to complete.
+    public func removeEvaluationContextAttributeAndWait(key: String) async {
+        await updateContext(mutation: .remove(key)).value
+    }
+
     public func getProviderStatus() -> ProviderStatus {
         return stateQueue.sync {
             self.providerSubject.value?.status ?? .notReady
@@ -265,18 +296,55 @@ public class OpenFeatureAPI {
         }
     }
 
+    private enum ContextMutation {
+        case merge([String: Value])
+        case remove(String)
+    }
+
+    private func contextApplying(
+        _ mutation: ContextMutation,
+        to oldContext: EvaluationContext?
+    ) -> ImmutableContext {
+        var attributes = oldContext?.asMap() ?? [:]
+        switch mutation {
+        case .merge(let updates):
+            for (key, value) in updates {
+                attributes[key] = value
+            }
+        case .remove(let key):
+            attributes.removeValue(forKey: key)
+        }
+        return ImmutableContext(
+            targetingKey: oldContext?.getTargetingKey() ?? "",
+            structure: ImmutableStructure(attributes: attributes)
+        )
+    }
+
     /// Updates state atomically on stateQueue, then runs the provider's `onContextSet` on
     /// providerLifecycleQueue.
     /// Returns a Future that resolves when `onContextSet` completes.
     private func updateContext(evaluationContext: EvaluationContext) -> Future<Void, Never> {
+        updateContext { _ in evaluationContext }
+    }
+
+    private func updateContext(mutation: ContextMutation) -> Future<Void, Never> {
+        updateContext { oldContext in
+            contextApplying(mutation, to: oldContext)
+        }
+    }
+
+    private func updateContext(
+        makeContext: (EvaluationContext?) -> EvaluationContext
+    ) -> Future<Void, Never> {
         return stateQueue.sync {
             let oldContext = self.evaluationContext
-            self.evaluationContext = evaluationContext
+            let newContext = makeContext(oldContext)
+            self.evaluationContext = newContext
             guard let provider = self.providerSubject.value else {
                 return Future { $0(.success(())) }
             }
             return self.runLifecycle {
-                provider.onContextSet(oldContext: oldContext, newContext: evaluationContext)
+                provider.onContextSet(oldContext: oldContext, newContext: newContext)
             }
         }
     }
