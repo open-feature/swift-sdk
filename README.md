@@ -154,6 +154,17 @@ let ctx = ImmutableContext(
 OpenFeatureAPI.shared.setEvaluationContext(evaluationContext: ctx)
 ```
 
+Later, update only the attributes that changed. These methods preserve the existing targeting key and all unspecified attributes; `mergeEvaluationContext` uses shallow replacement for supplied keys.
+
+```swift
+OpenFeatureAPI.shared.updateEvaluationContext(key: "country", value: .string("CA"))
+OpenFeatureAPI.shared.mergeEvaluationContext(["plan": .string("pro")])
+OpenFeatureAPI.shared.removeEvaluationContextAttribute(key: "language")
+
+// Async variants wait for provider context reconciliation as well.
+await OpenFeatureAPI.shared.updateEvaluationContextAndWait(key: "country", value: .string("CA"))
+```
+
 ### Hooks
 
 [Hooks](https://openfeature.dev/docs/reference/concepts/hooks) allow for custom logic to be added at well-defined points of the flag evaluation life-cycle.
